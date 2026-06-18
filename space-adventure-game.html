@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>لعبة مغامرة الفضاء - Space Adventure Game</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Arial', sans-serif;
+      overflow: hidden;
+      background: #000;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100vh;
+    }
+
+    #hud {
+      position: absolute;
+      top: 20px;
+      right: 20px;
+      color: #00ff00;
+      font-size: 14px;
+      font-family: 'Courier New', monospace;
+      background: rgba(0, 0, 0, 0.7);
+      padding: 15px;
+      border: 2px solid #00ff00;
+      border-radius: 5px;
+      z-index: 100;
+    }
+
+    #score {
+      position: absolute;
+      top: 20px;
+      left: 20px;
+      color: #ffff00;
+      font-size: 20px;
+      font-weight: bold;
+      z-index: 100;
+    }
+
+    #minimap {
+      position: absolute;
+      bottom: 20px;
+      right: 20px;
+      width: 150px;
+      height: 150px;
+      border: 2px solid #00ff00;
+      background: rgba(0, 20, 0, 0.8);
+      border-radius: 5px;
+      z-index: 100;
+    }
+
+    #gameOverScreen {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      background: rgba(0, 0, 0, 0.95);
+      padding: 40px;
+      border: 3px solid #ff0000;
+      border-radius: 10px;
+      text-align: center;
+      color: #ff0000;
+      font-size: 24px;
+      z-index: 200;
+      display: none;
+    }
+
+    #gameOverScreen h1 {
+      margin-bottom: 20px;
+      font-size: 40px;
+    }
+
+    #gameOverScreen p {
+      margin: 10px 0;
+    }
+
+    #gameOverScreen button {
+      margin-top: 20px;
+      padding: 10px 20px;
+      font-size: 16px;
+      background: #ff0000;
+      color: white;
+      border: none;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+
+    #gameOverScreen button:hover {
+      background: #cc0000;
+    }
+
+    #instructions {
+      position: absolute;
+      bottom: 20px;
+      left: 20px;
+      color: #00ff00;
+      font-size: 12px;
+      background: rgba(0, 0, 0, 0.7);
+      padding: 10px;
+      border: 1px solid #00ff00;
+      border-radius: 5px;
+      z-index: 100;
+    }
+  </style>
+</head>
+<body>
+
+<div id="hud">
+  <div>الموقع X: <span id="posX">0</span></div>
+  <div>الموقع Y: <span id="posY">0</span></div>
+  <div>الموقع Z: <span id="posZ">0</span></div>
+  <div>السرعة: <span id="speedDisplay">0</span></div>
+  <div>الصحة: <span id="health">100</span>%</div>
+  <div>الأعداء: <span id="enemyCount">0</span></div>
+</div>
+
+<div id="score">النقاط: <span id="scoreValue">0</span></div>
+
+<canvas id="gameCanvas"></canvas>
+
+<div id="minimap"></div>
+
+<div id="gameOverScreen">
+  <h1>انتهت اللعبة!</h1>
+  <p id="finalScore">النقاط النهائية: 0</p>
+  <p id="finalEnemies">الأعداء المهزومين: 0</p>
+  <button onclick="location.reload()">العب مجدداً</button>
+</div>
+
+<div id="instructions">
+  <div>↑↓←→: تحريك</div>
+  <div>SPACE: إطلاق نار</div>
+  <div>W/S: تسريع/تبطيء</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.157.0/build/three.min.js"></script>
+
+<script>
+// ============ متغيرات اللعبة الأساسية ============
+const gameState = {
+  score: 0,
+  health: 100,
+  enemiesDefeated: 0,
+  gameOver: false,
+  speed: 0.3
+};
+
+// ============ إعداد المشهد ============
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x000011);
+scene.fog = new THREE.Fog(0x000011, 50, 300);
+
+const camera = new THREE.PerspectiveCamera(
+  75,
+  window.innerWidth / window.innerHeight,
+  0.1,
+  1000
+);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+// ============ الإضاءة ============
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+scene.add(ambientLight);
+
+const pointLight = new THREE.PointLight(0xffffff, 1);
+pointLight.position.set(100, 100, 100);
+pointLight.castShadow = true;
+scene.add(pointLight);
+
+// ============ السفينة (اللاعب) ============
+const shipGeometry = new THREE.ConeGeometry(0.5, 2, 8);
+const shipMaterial = new THREE.MeshPhongMaterial({ color: 0x00ffcc });
+const ship = new THREE.Mesh(shipGeometry, shipMaterial);
+ship.rotation.x = Math.PI;
+ship.castShadow = true;
+ship.receiveShadow = true;
+scene.add(ship);
+
+// ============ النجوم ============
+function addStar() {
+  const geometry = new THREE.SphereGeometry(0.1, 8, 8);
+  const material = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const star = new THREE.Mesh(geometry, material);
+
+  star.position.x = (Math.random() - 0.5) * 400;
+  star.position.y = (Math.random() - 0.5) * 400;
+  star.position.z = (Math.random() - 0.5) * 400;
+
+  scene.add(star);
+}
+for (let i = 0; i < 300; i++) addStar();
+
+// ============ الرصاص ============
+const bullets = [];
+
+function createBullet() {
+  const bulletGeometry = new THREE.SphereGeometry(0.2, 8, 8);
+  const bulletMaterial = new THREE.MeshBasicMaterial({ color: 0xffff00 });
+  const bullet = new THREE.Mesh(bulletGeometry, bulletMaterial);
+
+  bullet.position.copy(ship.position);
+  bullet.velocity = new THREE.Vector3(
+    0,
+    0,
+    -1
+  ).multiplyScalar(1.5);
+
+  scene.add(bullet);
+  bullets.push(bullet);
+}
+
+// ============ الأعداء ============
+const enemies = [];
+
+function createEnemy() {
+  const enemyGeometry = new THREE.OctahedronGeometry(0.5);
+  const enemyMaterial = new THREE.MeshPhongMaterial({ color: 0xff0000 });
+  const enemy = new THREE.Mesh(enemyGeometry, enemyMaterial);
+
+  enemy.position.x = (Math.random() - 0.5) * 100;
+  enemy.position.y = (Math.random() - 0.5) * 100;
+  enemy.position.z = -Math.random() * 150 - 50;
+
+  enemy.velocity = new THREE.Vector3(
+    (Math.random() - 0.5) * 0.3,
+    (Math.random() - 0.5) * 0.3,
+    Math.random() * 0.2 + 0.1
+  );
+
+  enemy.health = 3;
+  enemy.castShadow = true;
+  enemy.receiveShadow = true;
+
+  scene.add(enemy);
+  enemies.push(enemy);
+}
+
+// ============ إنشاء أعداء أوليين ============
+for (let i = 0; i < 5; i++) {
+  createEnemy();
+}
+
+// ============ التحكم بالمفاتيح ============
+const keys = {};
+
+document.addEventListener("keydown", (e) => {
+  keys[e.key] = true;
+
+  if (e.key === " ") {
+    e.preventDefault();
+    createBullet();
+  }
+});
+
+document.addEventListener("keyup", (e) => {
+  keys[e.key] = false;
+});
+
+// ============ تحديث الموضع ============
+function updateShipPosition() {
+  if (keys["ArrowUp"] || keys["w"]) ship.position.z += gameState.speed;
+  if (keys["ArrowDown"] || keys["s"]) ship.position.z -= gameState.speed;
+  if (keys["ArrowLeft"] || keys["a"]) ship.position.x -= gameState.speed;
+  if (keys["ArrowRight"] || keys["d"]) ship.position.x += gameState.speed;
+
+  if (keys["W"]) gameState.speed = Math.min(gameState.speed + 0.01, 0.8);
+  if (keys["S"]) gameState.speed = Math.max(gameState.speed - 0.01, 0.1);
+
+  // الحدود
+  ship.position.x = Math.max(-80, Math.min(80, ship.position.x));
+  ship.position.y = Math.max(-80, Math.min(80, ship.position.y));
+}
+
+// ============ تحديث الرصاص ============
+function updateBullets() {
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    const bullet = bullets[i];
+    bullet.position.add(bullet.velocity);
+
+    if (bullet.position.z < -200) {
+      scene.remove(bullet);
+      bullets.splice(i, 1);
+    }
+  }
+}
+
+// ============ تحديث الأعداء ============
+function updateEnemies() {
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    const enemy = enemies[i];
+    enemy.position.add(enemy.velocity);
+    enemy.rotation.x += 0.02;
+    enemy.rotation.y += 0.02;
+
+    // إزالة الأعداء البعيدين جداً
+    if (enemy.position.z > 100) {
+      scene.remove(enemy);
+      enemies.splice(i, 1);
+      continue;
+    }
+
+    // التحقق من التصادم مع الرصاص
+    for (let j = bullets.length - 1; j >= 0; j--) {
+      const bullet = bullets[j];
+      const distance = enemy.position.distanceTo(bullet.position);
+
+      if (distance < 1) {
+        enemy.health--;
+        scene.remove(bullet);
+        bullets.splice(j, 1);
+
+        if (enemy.health <= 0) {
+          scene.remove(enemy);
+          enemies.splice(i, 1);
+          gameState.score += 100;
+          gameState.enemiesDefeated++;
+
+          // إنشاء عدو جديد
+          if (Math.random() > 0.3) {
+            createEnemy();
+          }
+        }
+        break;
+      }
+    }
+
+    // التحقق من التصادم مع السفينة
+    const shipDistance = enemy.position.distanceTo(ship.position);
+    if (shipDistance < 1.5) {
+      gameState.health -= 10;
+      scene.remove(enemy);
+      enemies.splice(i, 1);
+
+      if (gameState.health <= 0) {
+        endGame();
+      }
+    }
+  }
+}
+
+// ============ نهاية اللعبة ============
+function endGame() {
+  gameState.gameOver = true;
+  document.getElementById('gameOverScreen').style.display = 'block';
+  document.getElementById('finalScore').textContent = `النقاط النهائية: ${gameState.score}`;
+  document.getElementById('finalEnemies').textContent = `الأعداء المهزومين: ${gameState.enemiesDefeated}`;
+}
+
+// ============ تحديث الواجهة ============
+function updateHUD() {
+  document.getElementById('posX').textContent = ship.position.x.toFixed(1);
+  document.getElementById('posY').textContent = ship.position.y.toFixed(1);
+  document.getElementById('posZ').textContent = ship.position.z.toFixed(1);
+  document.getElementById('speedDisplay').textContent = gameState.speed.toFixed(2);
+  document.getElementById('health').textContent = Math.max(0, gameState.health);
+  document.getElementById('scoreValue').textContent = gameState.score;
+  document.getElementById('enemyCount').textContent = enemies.length;
+}
+
+// ============ الخريطة الصغيرة ============
+const minimapCanvas = document.getElementById('minimap');
+minimapCanvas.width = 150;
+minimapCanvas.height = 150;
+const minimapCtx = minimapCanvas.getContext('2d');
+
+function drawMinimap() {
+  minimapCtx.fillStyle = 'rgba(0, 20, 0, 0.8)';
+  minimapCtx.fillRect(0, 0, 150, 150);
+
+  minimapCtx.strokeStyle = '#00ff00';
+  minimapCtx.strokeRect(0, 0, 150, 150);
+
+  // رسم السفينة (نقطة زرقاء)
+  const shipX = (ship.position.x / 160 + 0.5) * 150;
+  const shipY = (ship.position.y / 160 + 0.5) * 150;
+  minimapCtx.fillStyle = '#00ffcc';
+  minimapCtx.fillRect(shipX - 3, shipY - 3, 6, 6);
+
+  // رسم الأعداء (نقاط حمراء)
+  minimapCtx.fillStyle = '#ff0000';
+  for (let enemy of enemies) {
+    const enemyX = (enemy.position.x / 160 + 0.5) * 150;
+    const enemyY = (enemy.position.y / 160 + 0.5) * 150;
+    minimapCtx.fillRect(enemyX - 2, enemyY - 2, 4, 4);
+  }
+}
+
+// ============ حلقة الرسم الرئيسية ============
+camera.position.z = 5;
+
+function animate() {
+  if (!gameState.gameOver) {
+    requestAnimationFrame(animate);
+
+    updateShipPosition();
+    updateBullets();
+    updateEnemies();
+    updateHUD();
+    drawMinimap();
+
+    // تحريك الكاميرا لتتابع السفينة
+    camera.position.x = ship.position.x * 0.8;
+    camera.position.y = ship.position.y * 0.8 + 2;
+    camera.position.z = ship.position.z + 5;
+    camera.lookAt(ship.position);
+
+    renderer.render(scene, camera);
+  }
+}
+
+animate();
+
+// معالجة تغيير حجم النافذة
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+
+</body>
+</html>
